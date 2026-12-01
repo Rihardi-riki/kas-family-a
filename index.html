@@ -222,7 +222,7 @@ function nid(){let id=Date.now();while(S.t.some(x=>x.id===id))id++;const d=new D
 function addM(){if(!may('dues'))return;const n=$('#nm').value.trim();if(!n)return toast('Nama wajib diisi');const n0=S.m.reduce((a,m)=>Math.max(a,parseInt(String(m.no).slice(1))||0),0)+1,id=CLOUD?Date.now():n0;S.m.push({id,no:'A'+String(n0).padStart(3,'0'),name:n,tel:$('#tl').value||'-',status:'aktif'});log('Menambah anggota '+n);closeS();draw()}
 function tog(id){if(!CAN.dues.includes(role))return toast('Peran ini tidak boleh mengubah anggota');const m=S.m.find(x=>x.id===id);m.status=m.status==='aktif'?'nonaktif':'aktif';log('Status '+m.name+' → '+m.status);draw()}
 /* ====== FIREBASE: FIRESTORE + LOGIN EMAIL (Ketua/Bendahara) ====== */
-var DB=null,OK={},LAST={t:{},m:{}},UNSUB=[],USERS=[],TELS={},PROOF={},WANT=null,CS=CLOUD?'Menyambung ke server…':'Mode lokal (Firebase belum diisi)';
+var DB=null,OK={},LAST={t:{},m:{}},UNSUB=[],USERS=[],TELS={},PROOF={},WANT=null,PWHALF=false,JR=false,RL=null,PW_DAYS=365,CS=CLOUD?'Menyambung ke server…':'Mode lokal (Firebase belum diisi)';
 const clean=o=>JSON.parse(JSON.stringify(o)),st=v=>String(v==null?'':v).replace(/[<>&"'`]/g,''),okImg=p=>typeof p==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(p),errT=e=>toast('Gagal: '+(e.code||e.message));
 function redraw(){const a=document.activeElement;if(a&&$('#app').contains(a)&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))return;draw()}
 function sanTrx(d){const x=d.data();return{...x,id:+d.id,no:st(x.no),ts:/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x.ts)?x.ts:'1970-01-01T00:00',type:x.type==='out'?'out':'in',amt:+x.amt||0,mid:x.mid==null?undefined:+x.mid,by:st(x.by),method:st(x.method),cat:String(x.cat||''),party:String(x.party||''),desc:String(x.desc||''),status:['approved','pending','rejected','void'].includes(x.status)?x.status:'void'}}
@@ -252,6 +252,7 @@ function attach(r){UNSUB.forEach(f=>{try{f()}catch(e){}});UNSUB=[];OK.t=OK.m=OK.
 function cloudInit(){
  try{firebase.initializeApp(FB);DB=firebase.firestore()}catch(e){CS='Konfigurasi Firebase salah';draw();return}
  const A=firebase.auth();
+ resetFromLink();
  A.onAuthStateChanged(u=>{
   if(!u){OK.auth=0;A.signInAnonymously().catch(e=>{CS='Gagal login anonim: '+(e.code||e.message);redraw()});return}
   OK.auth=1;
@@ -259,15 +260,39 @@ function cloudInit(){
   DB.collection('kf_users').doc(u.uid).get().then(d=>{const r=d.exists&&d.data().role;
    if(r!=='ketua'&&r!=='bendahara'){toast('Akun ini belum diberi peran. Hubungi Ketua.');WANT=null;A.signOut();return}
    if(WANT&&WANT!==r){toast('Akun ini bukan '+ROLES[WANT]);WANT=null;A.signOut();return}
-   WANT=null;attach(r);enter(r)}).catch(e=>{errT(e);A.signOut()});
+   const pw=d.data().pwChangedAt,pt=pw&&pw.toMillis?pw.toMillis():0;
+   WANT=null;
+   if(JR){JR=false;DB.collection('kf_users').doc(u.uid).update({pwChangedAt:firebase.firestore.FieldValue.serverTimestamp()}).then(()=>{attach(r);enter(r)},()=>forcePw(r,false));return}
+   if(!pt||Date.now()-pt>PW_DAYS*864e5){forcePw(r,!pt);return}
+   attach(r);enter(r)}).catch(e=>{errT(e);A.signOut()});
  });
 }
 function pick(r){if(!CLOUD)return pick0(r);if(r==='anggota')return enter(r);
  sheet(`<h3>Masuk sebagai ${ROLES[r]}</h3><label>Email</label><input id=le type=email autocomplete=username><label>Password</label><input id=lp type=password autocomplete=current-password onkeydown="if(event.key==='Enter')doLogin('${r}')"><div class=acts style="margin:12px 0 0"><button class=bt onclick="doLogin('${r}')">Masuk</button><button class="bt s" onclick="closeS()">Batal</button></div><p class=mu style="margin-top:10px"><a onclick="forgot()" style="text-decoration:underline;cursor:pointer">Lupa password?</a></p>`);$('#le').focus()}
 function doLogin(r){const e=$('#le').value.trim(),p=$('#lp').value;if(!e||!p)return toast('Isi email dan password');WANT=r;firebase.auth().signInWithEmailAndPassword(e,p).catch(er=>{WANT=null;toast(/invalid|wrong|user-not/.test(er.code||'')?'Email atau password salah':'Gagal: '+(er.code||er.message))})}
-function forgot(){const e=($('#le')||{}).value;if(!e||!e.trim())return toast('Isi email dulu');firebase.auth().sendPasswordResetEmail(e.trim()).then(()=>toast('Email reset dikirim'),errT)}
-function logout(){const u=CLOUD&&firebase.auth().currentUser;if(u&&!u.isAnonymous)firebase.auth().signOut();logout0()}
-function resetPw(){const u=firebase.auth().currentUser;if(u&&u.email)firebase.auth().sendPasswordResetEmail(u.email).then(()=>toast('Email reset dikirim ke '+u.email),errT)}
+function sendReset(e){const A=firebase.auth();A.languageCode='id';return A.sendPasswordResetEmail(e).then(()=>toast('Email reset dikirim ke '+e+'. Cek Kotak Masuk dan folder Spam.'),er=>{const c=er.code||'';toast(c==='auth/invalid-email'?'Format email salah':c==='auth/user-not-found'?'Email belum terdaftar':c==='auth/too-many-requests'?'Terlalu banyak percobaan, coba lagi nanti':c==='auth/network-request-failed'?'Tidak ada koneksi internet':'Gagal kirim reset: '+(c||er.message))})}
+function forgot(){const e=(($('#le')||{}).value||'').trim();if(!e)return toast('Isi email dulu');sendReset(e)}
+function cleanUrl(){try{history.replaceState(null,'',location.pathname+location.hash)}catch(e){}}
+function resetFromLink(){const q=new URLSearchParams(location.search),code=q.get('oobCode');if(q.get('mode')!=='resetPassword'||!code)return;
+ firebase.auth().verifyPasswordResetCode(code).then(email=>{RL={code,email};
+  $('#ov').innerHTML=`<div class=sh><div><h3>Buat password baru</h3><p class=mu>Akun: ${esc(email)}</p><label>Password baru (min. 8, ada huruf dan angka)</label><input id=rn type=password autocomplete=new-password><label>Ulangi password baru</label><input id=rr type=password autocomplete=new-password onkeydown="if(event.key==='Enter')doResetLink()"><div class=acts style="margin:14px 0 0"><button class=bt id=rb onclick="doResetLink()">Simpan dan masuk</button></div></div></div>`;$('#rn').focus()
+ }).catch(()=>{cleanUrl();toast('Link reset tidak valid atau sudah kedaluwarsa. Minta link baru.')})}
+function doResetLink(){if(!RL)return;const n=$('#rn').value,k=$('#rr').value,b=$('#rb'),A=firebase.auth();
+ if(n.length<8||!/[A-Za-z]/.test(n)||!/\d/.test(n))return toast('Password baru min. 8 karakter, harus ada huruf dan angka');if(n!==k)return toast('Ulangi password tidak sama');
+ b.disabled=true;
+ A.confirmPasswordReset(RL.code,n).then(()=>{const em=RL.email;RL=null;cleanUrl();JR=true;WANT=null;return A.signInWithEmailAndPassword(em,n).catch(er=>{JR=false;closeS();toast('Password diperbarui. Silakan masuk dengan password baru.')})}).catch(er=>{b.disabled=false;toast(/weak/.test(er.code||'')?'Password baru terlalu lemah':/expired|invalid-action/.test(er.code||'')?'Link sudah kedaluwarsa. Minta link baru.':'Gagal: '+(er.code||er.message))})}
+function forcePw(r,first){
+ $('#ov').innerHTML=`<div class=sh><div><h3>Buat password baru</h3><p class=mu>${first?'Ini login pertama akun Anda. Demi keamanan, buat password baru sebelum melanjutkan.':'Password Anda sudah lebih dari '+PW_DAYS+' hari. Buat password baru untuk melanjutkan.'}</p><label>Password saat ini</label><input id=pc type=password autocomplete=current-password><label>Password baru (min. 8, ada huruf dan angka)</label><input id=pn type=password autocomplete=new-password><label>Ulangi password baru</label><input id=pr type=password autocomplete=new-password onkeydown="if(event.key==='Enter')doForcePw('${r}')"><div class=acts style="margin:14px 0 0"><button class=bt id=pb onclick="doForcePw('${r}')">Simpan password</button><button class="bt s" onclick="logout()">Keluar</button></div></div></div>`;$('#pc').focus()}
+async function doForcePw(r){const u=firebase.auth().currentUser;if(!u||!u.email)return;const c=$('#pc').value,n=$('#pn').value,k=$('#pr').value,b=$('#pb');
+ if(!PWHALF){if(!c)return toast('Isi password saat ini');if(n.length<8||!/[A-Za-z]/.test(n)||!/\d/.test(n))return toast('Password baru min. 8 karakter, harus ada huruf dan angka');if(n!==k)return toast('Ulangi password tidak sama');if(n===c)return toast('Password baru harus berbeda dari yang lama')}
+ b.disabled=true;
+ try{
+  if(!PWHALF){await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,c));await u.updatePassword(n);PWHALF=true}
+  await DB.collection('kf_users').doc(u.uid).update({pwChangedAt:firebase.firestore.FieldValue.serverTimestamp()});
+  PWHALF=false;closeS();toast('Password berhasil diperbarui');attach(r);enter(r)
+ }catch(er){b.disabled=false;const cd=er.code||'';toast(PWHALF?'Password sudah diganti, tetapi gagal menyimpan. Tekan Simpan lagi.':/wrong-password|invalid-credential|invalid-login/.test(cd)?'Password saat ini salah':/weak/.test(cd)?'Password baru terlalu lemah':/too-many/.test(cd)?'Terlalu banyak percobaan, coba lagi nanti':'Gagal: '+(cd||er.message))}}
+function logout(){const u=CLOUD&&firebase.auth().currentUser;PWHALF=false;if(u&&!u.isAnonymous)firebase.auth().signOut();logout0()}
+function resetPw(){const u=firebase.auth().currentUser;if(u&&u.email)sendReset(u.email)}
 function addAcc(){if(role!=='ketua')return;sheet(`<h3>Tambah akun Bendahara</h3><label>Email</label><input id=ae type=email><label>Password sementara (min. 6 karakter)</label><input id=ap type=password><div class=acts style="margin:12px 0 0"><button class=bt onclick="doAddAcc()">Buat akun</button><button class="bt s" onclick="closeS()">Batal</button></div>`)}
 async function doAddAcc(){if(role!=='ketua')return;const e=$('#ae').value.trim(),p=$('#ap').value;if(!e||p.length<6)return toast('Isi email dan password minimal 6 karakter');
  try{const sec=firebase.apps.find(a=>a.name==='sec')||firebase.initializeApp(FB,'sec'),c=await sec.auth().createUserWithEmailAndPassword(e,p);await DB.collection('kf_users').doc(c.user.uid).set({role:'bendahara',email:e});await sec.auth().signOut();log('Menambah akun Bendahara '+e);closeS();toast('Akun dibuat. Beri tahu email & password ke Bendahara')}catch(er){errT(er)}}
