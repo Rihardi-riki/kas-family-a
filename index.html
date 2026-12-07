@@ -45,10 +45,17 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfd5f5;border-color:v
 .toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#fff;color:var(--tx);border:1px solid var(--bd);box-shadow:0 4px 14px rgba(16,24,40,.15);padding:10px 16px;border-radius:8px;z-index:20;font-size:13px}
 .pr{display:none}
 .pick{display:flex;gap:14px;align-items:center;text-align:left;width:calc(100% - 32px);color:var(--tx);cursor:pointer;font-size:15px}.pick small{display:block;color:var(--mu);margin-top:3px}
-@media print{body{background:#fff;color:#000;max-width:none}nav,.hd,.acts,.no,.sh{display:none!important}.pr{display:block}.card{border:0;margin:0}table{min-width:0}@page{size:A4}}
+.pv{position:fixed;inset:0;z-index:30;background:#525659;display:flex;flex-direction:column}
+.pv-h{background:#fff;border-bottom:1px solid var(--bd);padding:10px 12px calc(10px) 12px;display:flex;gap:8px;align-items:center;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+.pv-h b{flex:1;font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pv-h .bt{padding:8px 12px;font-size:13px}
+.pv-b{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 0 calc(20px + env(safe-area-inset-bottom,0px))}
+.pv-b canvas{display:block;width:calc(100% - 16px);max-width:900px;margin:0 auto 10px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.pv-b iframe{width:100%;height:100%;border:0;background:#fff}.pv-m{color:#fff;text-align:center;padding:30px 16px;font-size:14px}
+@media print{.pv{display:none!important}body{background:#fff;color:#000;max-width:none}nav,.hd,.acts,.no,.sh{display:none!important}.pr{display:block}.card{border:0;margin:0}table{min-width:0}@page{size:A4}}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -115,6 +122,42 @@ function pdfDl(title){const J=window.jspdf&&window.jspdf.jsPDF;if(!J||!window.js
   body:[['','','Saldo awal','','',rp(open)],...rows.map(({x,b})=>[x.ts.slice(0,10),f(x.no),f(x.cat+' - '+x.party),x.type==='in'?rp(x.amt):'',x.type==='out'?rp(x.amt):'',rp(b)]),['','','Total',rp(s.i),rp(s.o),rp(end)]],
   didParseCell:h=>{if(h.section==='body'&&(h.row.index===0||h.row.index===rows.length+1))h.cell.styles.fontStyle='bold'}});
  d.save(f(title).replace(/\s+/g,'-')+'_'+plab().replace(/[^0-9A-Za-z-]+/g,'_')+'.pdf');toast('PDF diunduh')}
+/* ====== Laporan iuran: Lunas / Belum lunas (PDF, langsung tampil di aplikasi) ====== */
+let PVD=null,PVN='';
+const fp=v=>String(v==null?'':v).replace(/[^\x20-\x7E -ÿ]/g,'-');
+function repData(k){const act=S.m.filter(m=>m.status==='aktif').map(m=>({m,st:stat(m)})),lunas=act.filter(x=>x.st.l==='Lunas'),belum=act.filter(x=>x.st.l!=='Lunas');return{act,lunas,belum,L:k==='lunas'?lunas:belum}}
+function repBuild(k){const J=window.jspdf&&window.jspdf.jsPDF;if(!J)return null;const d=new J({unit:'pt',format:'a4'});if(!d.autoTable)return null;
+ const R=repData(k),isL=k==='lunas',bln=new Date(period+'-01T00:00:00').toLocaleDateString('id-ID',{month:'long',year:'numeric'}),title=isL?'Laporan Iuran - Sudah Lunas':'Laporan Iuran - Belum Lunas',col=isL?[21,128,61]:[185,28,28];
+ d.setFont('helvetica','bold');d.setFontSize(16);d.text(fp(ORG.name),40,48);d.setFontSize(12);d.text(title,40,66);d.setFont('helvetica','normal');d.setFontSize(9);
+ d.text('Bulan iuran: '+bln+'  |  Iuran per anggota: '+rp(ORG.due),40,82);d.text('Dibuat: '+dt(new Date())+' oleh '+ROLES[role],40,95);
+ const tot=R.L.reduce((a,x)=>a+x.st.p,0),kur=R.L.reduce((a,x)=>a+Math.max(0,ORG.due-x.st.p),0);
+ d.autoTable({startY:108,theme:'plain',styles:{fontSize:10,cellPadding:2.5},columnStyles:{1:{halign:'right',fontStyle:'bold'}},tableWidth:300,
+  body:isL?[['Anggota aktif',String(R.act.length)],['Sudah lunas',R.lunas.length+' orang'],['Belum lunas',R.belum.length+' orang'],['Total iuran terkumpul (lunas)',rp(tot)]]
+          :[['Anggota aktif',String(R.act.length)],['Belum lunas',R.belum.length+' orang'],['Sudah lunas',R.lunas.length+' orang'],['Total sudah masuk (belum lunas)',rp(tot)],['Total kekurangan',rp(kur)]]});
+ const y=d.lastAutoTable.finalY+12;
+ const head=isL?[['No','ID','Nama anggota','Terbayar','Via','Status']]:[['No','ID','Nama anggota','Terbayar','Kurang','Status']];
+ const body=R.L.map((x,i)=>isL?[i+1,fp(x.m.no),fp(x.m.name),rp(x.st.p),fp(x.st.via||'-'),'Lunas']:[i+1,fp(x.m.no),fp(x.m.name),rp(x.st.p),rp(Math.max(0,ORG.due-x.st.p)),x.st.l]);
+ if(!body.length)body.push([{content:isL?'Belum ada anggota yang lunas pada bulan ini.':'Semua anggota aktif sudah lunas.',colSpan:6,styles:{halign:'center',fontStyle:'italic'}}]);
+ else body.push([{content:'Jumlah ('+R.L.length+' orang)',colSpan:3,styles:{fontStyle:'bold'}},{content:rp(tot),styles:{fontStyle:'bold',halign:'right'}},{content:isL?'':rp(kur),styles:{fontStyle:'bold',halign:'right'}},'']);
+ d.autoTable({startY:y,head,body,styles:{fontSize:9},headStyles:{fillColor:col},columnStyles:{0:{cellWidth:28},1:{cellWidth:40},3:{halign:'right'},4:isL?{}:{halign:'right'}},margin:{left:40,right:40},
+  didDrawPage:h=>{d.setFontSize(8);d.setTextColor(120);d.text('Halaman '+d.internal.getNumberOfPages(),d.internal.pageSize.getWidth()-40,d.internal.pageSize.getHeight()-20,{align:'right'});d.setTextColor(0)}});
+ PVN=(isL?'Iuran-Lunas_':'Iuran-Belum-Lunas_')+period+'.pdf';return d}
+function pvClose(){const e=$('#pv');if(e)e.remove();document.body.style.overflow='';PVD=null}
+function pvSave(){if(PVD){PVD.save(PVN);toast('PDF diunduh')}}
+function pvPrint(){if(!PVD)return;try{const u=PVD.output('bloburl'),f=document.createElement('iframe');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';f.src=u;f.onload=()=>{try{f.contentWindow.focus();f.contentWindow.print()}catch(e){window.open(u,'_blank')}};document.body.append(f);setTimeout(()=>f.remove(),60000)}catch(e){toast('Cetak gagal, gunakan Unduh PDF')}}
+async function pvRender(box,d){const lib=window.pdfjsLib;
+ if(lib){try{lib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const doc=await lib.getDocument({data:new Uint8Array(d.output('arraybuffer'))}).promise;box.innerHTML='';
+  const w=Math.min(box.clientWidth-16,900),dpr=Math.min(window.devicePixelRatio||1,2.5);
+  for(let i=1;i<=doc.numPages;i++){const pg=await doc.getPage(i),v1=pg.getViewport({scale:1}),sc=w/v1.width,vp=pg.getViewport({scale:sc*dpr}),cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;cv.setAttribute('aria-label','Halaman '+i);box.append(cv);await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise}
+  return}catch(e){}}
+ box.innerHTML='<iframe title="Laporan PDF" src="'+d.output('bloburl')+'"></iframe>'}
+function repView(k){if(!window.jspdf){return toast('Pustaka PDF belum termuat, periksa koneksi lalu coba lagi')}
+ const d=repBuild(k);if(!d)return toast('Pustaka PDF belum termuat, periksa koneksi lalu coba lagi');PVD=d;
+ pvClose();PVD=d;const e=document.createElement('div');e.className='pv';e.id='pv';
+ e.innerHTML='<div class=pv-h><b>'+(k==='lunas'?'Laporan Iuran: Lunas':'Laporan Iuran: Belum Lunas')+'</b><button class=bt onclick="pvSave()">⬇️ Unduh</button><button class="bt s" onclick="pvPrint()">🖨️</button><button class="bt s" onclick="pvClose()" aria-label="Tutup">✕</button></div><div class=pv-b id=pvb><div class=pv-m>Menyiapkan laporan…</div></div>';
+ document.body.append(e);document.body.style.overflow='hidden';pvRender($('#pvb'),d)}
+function repCard(){const R=repData('lunas');return`<div class=card><b>Laporan Iuran ${period}</b><p class=mu style="margin:4px 0 10px">${R.lunas.length} lunas · ${R.belum.length} belum lunas. Laporan dipisah dan langsung tampil sebagai PDF.</p><div class=acts style="margin:0"><button class="bt ok" onclick="repView('lunas')">✅ Laporan Lunas (${R.lunas.length})</button><button class="bt d" onclick="repView('belum')">⏳ Laporan Belum Lunas (${R.belum.length})</button></div></div>`}
 const head=t=>`<div class=pr><h2>${ORG.name}</h2><h3>${t}</h3><p>Periode: ${plab()} · Dibuat: ${dt(new Date())} oleh ${ROLES[role]}</p></div>`;
 const sign=()=>`<div class=pr style="margin-top:40px;display:flex;justify-content:space-around;text-align:center"><div>Bendahara<br><br><br><br>(................)</div></div>`;
 const V={
@@ -141,7 +184,7 @@ rep(){const t=table(),cats=[...new Set(ok().filter(inR).map(x=>x.type+x.cat))];
  <h4 style="margin:12px 0 4px">Per kategori</h4>${cats.map(k=>{const l=ok().filter(x=>inR(x)&&x.type+x.cat===k);return`<div class=li style="cursor:default"><span>${l[0].cat} (${l[0].type==='in'?'masuk':'keluar'})</span><b class="${l[0].type}">${rp(l.reduce((a,x)=>a+x.amt,0))}</b></div>`}).join('')||'<p class=mu>Belum ada transaksi di periode ini.</p>'}${t.html}${sign()}</div>`},
 trans(){const a=ok(),s=sums(a);return`<div class=pg>Transparansi Kas</div><div class=hero style="margin-top:12px"><div><div style="opacity:.8;font-size:13px">Saldo kas terkini</div><div class=big>${rp(bal())}</div><div style="font-size:12px;margin-top:6px"><span class=g>Masuk ${rp(s.i)}</span> · <span class=r>Keluar ${rp(s.o)}</span></div></div></div>
  <div class=sec>Semua Transaksi</div><div class=card>${S.t.slice().reverse().map(row).join('')}</div><div class=sec>Riwayat Perubahan</div><div class=card>${S.audit.slice(0,8).map(a=>`<div class=li style="cursor:default"><div>${esc(a.act)}<small>${a.who}${a.why?' · alasan: '+esc(a.why):''}</small></div><small>${dt(a.ts)}</small></div>`).join('')}</div><p class=mu style="padding:0 18px">Nominal dihitung dari transaksi berstatus Disetujui saja. Data pribadi anggota tidak ditampilkan.</p>`},
-dues(){return`<div class=pg>Iuran Bulanan ${period}</div>${verifyCard()}${remCard()}<div class="row sp" style="padding:4px 18px;flex-wrap:wrap;gap:8px"><p class=mu>Nominal ${rp(ORG.due)} per anggota / bulan</p>${may('dues')?'<button class="bt s" onclick="dueCfg()">Ubah</button> <button class="bt s" onclick="payCfg()">Bank/E-Wallet</button>':''}</div><div class=card>${S.m.filter(m=>m.status==='aktif').map(m=>{const s=stat(m);return`<div class=li ${may('dues')?`onclick="payF(${m.id})"`:'style="cursor:default"'}><div><b>${esc(m.name)}</b><small>${m.no} · terbayar ${rp(s.p)}${s.via?' · via '+esc(s.via):''}</small></div><span class="tag ${s.l==='Lunas'?'o':s.l==='Sebagian'?'p':'x'}">${s.l}</span></div>`}).join('')}</div><p class=mu style="padding:0 18px">${may('dues')?'Ketuk anggota untuk mencatat pembayaran.':'Hanya Bendahara yang dapat mencatat pembayaran.'}</p>`},
+dues(){return`<div class=pg>Iuran Bulanan ${period}</div>${verifyCard()}${remCard()}<div class="row sp" style="padding:4px 18px;flex-wrap:wrap;gap:8px"><p class=mu>Nominal ${rp(ORG.due)} per anggota / bulan</p>${may('dues')?'<button class="bt s" onclick="dueCfg()">Ubah</button> <button class="bt s" onclick="payCfg()">Bank/E-Wallet</button>':''}</div>${repCard()}<div class=card>${S.m.filter(m=>m.status==='aktif').map(m=>{const s=stat(m);return`<div class=li ${may('dues')?`onclick="payF(${m.id})"`:'style="cursor:default"'}><div><b>${esc(m.name)}</b><small>${m.no} · terbayar ${rp(s.p)}${s.via?' · via '+esc(s.via):''}</small></div><span class="tag ${s.l==='Lunas'?'o':s.l==='Sebagian'?'p':'x'}">${s.l}</span></div>`}).join('')}</div><p class=mu style="padding:0 18px">${may('dues')?'Ketuk anggota untuk mencatat pembayaran.':'Hanya Bendahara yang dapat mencatat pembayaran.'}</p>`},
 mem(){return`<div class=pg>Anggota</div><div class=acts><button class=bt onclick="memF()">+ Tambah anggota</button></div><div class=card>${S.m.map(m=>`<div class=li onclick="tog(${m.id})"><div><b>${esc(m.name)}</b><small>${m.no} · ${esc(m.tel)}</small></div><div class=row style="gap:6px"><button class="bt s" onclick="event.stopPropagation();telF(${m.id})">No. WA</button><span class="tag ${m.status==='aktif'?'o':'v'}">${m.status}</span></div></div>`).join('')}</div><p class=mu style="padding:0 18px">Ketuk anggota untuk mengaktifkan/menonaktifkan (tidak dihapus). Tombol No. WA untuk mengubah nomor WhatsApp.</p>`},
 aud(){return`<div class=pg>Audit Trail</div><div class=card>${CAN.audit.includes(role)?S.audit.map(a=>`<div class=li style="cursor:default"><div>${esc(a.act)}<small>${a.who}${a.why?' · '+esc(a.why):''}</small></div><small>${dt(a.ts)}</small></div>`).join('')||'<p class=mu>Belum ada riwayat.</p>':'Hanya Bendahara yang dapat melihat audit lengkap.'}</div>`},
 prof(){return`<div class=pg>Profil & Pengaturan</div><div class=card><b>${ORG.name}</b><p class=mu>Mata uang IDR · Saldo awal ${rp(ORG.open)}</p><p style="margin-top:10px">Masuk sebagai <b>${ROLES[role]}</b></p><div class=acts style="margin:10px 0 0"><button class="bt s" onclick="logout()">Keluar / ganti akses</button></div></div>
